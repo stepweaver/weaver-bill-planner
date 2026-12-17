@@ -21,6 +21,13 @@ describe("next paycheck period float target", () => {
   it("does not skip a period when a bill is due before the next payday", () => {
     assert.deepEqual(pick("2026-11-25"), { date: "2026-11-27", estimated: false });
   });
+  it("does not skip a payday two days after a one-time deposit", () => {
+    assert.deepEqual(suggestNextFloatPayPeriod({
+      todayIso: "2026-11-26",
+      dueDate: "2026-11-26",
+      paydayEvents: [...paydays, { name: "One-time", expectedDate: "2026-11-25", status: "received" }],
+    }), { date: "2026-11-27", estimated: false });
+  });
   it("can infer the next period across a month boundary not yet set up", () => {
     assert.deepEqual(pick("2026-12-10"), { date: "2026-12-11", estimated: true });
   });

@@ -50,7 +50,7 @@ This distinction is important for cash-flow planning. A bill should not be marke
 
 On the month view, each paycheck window is represented by a color band:
 
-- Each **income event** (paycheck) defines the start of a paycheck window.
+- Each distinct income date defines the start of a paycheck window. Deposits on the same date share a window, with individual sources and amounts shown in the plan. Different dates never merge, even if only one or two days apart.
 - Bills are grouped into these windows based on their due dates and the timing of income.
 - The color associated with a window is used consistently across the calendar and bill list so you can see at a glance which paycheck is funding which bills.
 - If needed, you can manually assign a bill to a different paycheck window to reflect how you actually want to pay it.

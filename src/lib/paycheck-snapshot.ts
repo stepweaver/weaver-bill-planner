@@ -182,7 +182,7 @@ export function pendingClearanceAmount(bill: BillForPlanning): number {
 /**
  * Next paycheck group on or after today that still has an expected event.
  * Received events do not keep a group in the "next" slot.
- * The boundary date is the group's first date, including groups merged within two days.
+ * The boundary date is the group's calendar date.
  */
 export function findNextIncomeGroup(
   income: IncomeForPlanning[],

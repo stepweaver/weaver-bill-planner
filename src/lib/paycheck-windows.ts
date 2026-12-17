@@ -33,16 +33,16 @@ export interface IncomeEventForWindow {
   name?: string | null;
 }
 
-/** One paycheck period: same calendar day, then dates within two days, in date order. */
+/** One paycheck period per distinct calendar date, in date order. */
 export interface PaycheckGroup {
-  /** YYYY-MM-DD (or the stored date string), ascending. The first date is the period start. */
+  /** The period's calendar date (YYYY-MM-DD). */
   dates: string[];
   events: IncomeEventForWindow[];
 }
 
 /**
  * Group income the same way paycheck windows do.
- * Same-day events stay together. A later event within two days joins that group.
+ * Same-day events stay together; different calendar dates never share a period.
  * The planning snapshot uses these groups so it does not invent a second payday rule.
  */
 export function buildPaycheckGroups(
@@ -53,34 +53,14 @@ export function buildPaycheckGroups(
       new Date(a.expectedDate).getTime() - new Date(b.expectedDate).getTime()
   );
 
-  // Group incomes by same calendar day
-  const dayGroups: { date: string; events: typeof sorted }[] = [];
+  const groups: PaycheckGroup[] = [];
   for (const event of sorted) {
-    const dateStr = event.expectedDate;
-    const last = dayGroups[dayGroups.length - 1];
-    if (last && last.date === dateStr) {
+    const date = event.expectedDate;
+    const last = groups[groups.length - 1];
+    if (last && last.dates[0] === date) {
       last.events.push(event);
     } else {
-      dayGroups.push({ date: dateStr, events: [event] });
-    }
-  }
-
-  // Merge adjacent days (e.g. 03/05 + 03/06) into one pay period to avoid empty windows
-  const MERGE_DAYS = 2; // merge if next income is within this many days
-  const groups: PaycheckGroup[] = [];
-  for (const dg of dayGroups) {
-    const last = groups[groups.length - 1];
-    const thisDate = parseISO(dg.date);
-    if (
-      last &&
-      last.dates.length > 0 &&
-      thisDate.getTime() - parseISO(last.dates[last.dates.length - 1]!).getTime() <=
-        MERGE_DAYS * 24 * 60 * 60 * 1000
-    ) {
-      last.dates.push(dg.date);
-      last.events.push(...dg.events);
-    } else {
-      groups.push({ dates: [dg.date], events: [...dg.events] });
+      groups.push({ dates: [date], events: [event] });
     }
   }
 
@@ -117,7 +97,7 @@ export function buildPaycheckWindows(
     const firstEvent = group.events[0]!;
     const firstDate = parseISO(group.dates[0]!);
     const colorKey = WINDOW_COLORS[i % WINDOW_COLORS.length];
-    const label = firstEvent.name ?? format(firstDate, "MMM d");
+    const label = group.events.map((event) => event.name?.trim() || format(firstDate, "MMM d")).join(" + ");
 
     if (i === 0) {
       windows.push({
@@ -147,7 +127,7 @@ export function buildPaycheckWindows(
 
 /**
  * Paycheck-period color for each income event, matching the bill row borders.
- * Events merged into one period (same day, or within two days) share that color.
+ * Events on the same calendar date share that color.
  */
 export function colorKeysByIncomeEventId(
   incomeEvents: IncomeEventForWindow[],
