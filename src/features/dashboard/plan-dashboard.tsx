@@ -4,7 +4,7 @@ import { AddIncomeButton } from "@/features/income/add-income-button";
 import { IncomeList } from "@/features/income/income-list";
 import { BillTableByWindow } from "@/features/bills/bill-table-by-window";
 import { groupPlanBills, paycheckGroupMoney, paycheckPeriodDefs, projectGroupRemainder, sumObligationCents } from "@/lib/dashboard-bills";
-import { formatCents, formatShortDate } from "./format";
+import { formatCents, formatMoney, formatShortDate } from "./format";
 import type { DashboardBill, DashboardIncome } from "./types";
 import type { PaycheckWindow } from "@/lib/paycheck-windows";
 import type { FloatPaydayEvent } from "@/lib/float-pay-period";
@@ -49,16 +49,33 @@ export function PlanDashboard({
           {grouped.periods.map((period) => {
             const money = paycheckGroupMoney(income, period.incomeEventId);
             const remainder = projectGroupRemainder(money, period.commitmentCents);
+            const members = income.filter((item) => money.memberIds.includes(item.id));
             const date = income.find((item) => item.id === period.incomeEventId)?.expectedDate;
             return (
               <section key={period.incomeEventId} className="rounded-md border bg-card/30 p-3">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="truncate text-sm font-semibold">{period.label}</h3>
+                  <h3 className="truncate text-sm font-semibold">{members.length > 1 ? "Multiple income sources" : period.label}</h3>
                   <span className="shrink-0 text-xs text-muted-foreground">
                     {date ? formatShortDate(date) : ""}
                   </span>
                 </div>
                 <div className="mt-2 space-y-1 text-xs">
+                  {members.length > 1 ? (
+                    <ul className="mb-2 space-y-1 border-b pb-2">
+                      {members.map((item) => {
+                        const received = item.status === "received" || item.actualAmount != null;
+                        const amount = received ? item.actualAmount ?? 0 : item.expectedAmount;
+                        return (
+                          <li key={item.id} className="flex justify-between gap-2">
+                            <span className="min-w-0 break-words">
+                              {item.name} <span className="text-muted-foreground">({received ? "received" : "scheduled"})</span>
+                            </span>
+                            <span className="shrink-0 tabular-nums">{amount == null ? "—" : formatMoney(amount)}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : null}
                   {money.receivedCents != null ? (
                     <div className="flex justify-between gap-2">
                       <span className="text-muted-foreground">Received</span>

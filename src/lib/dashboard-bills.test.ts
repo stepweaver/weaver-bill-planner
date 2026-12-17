@@ -5,6 +5,7 @@ import {
   isNowActionBill,
   nextPaydayCard,
   paycheckGroupMoney,
+  paycheckPeriodDefs,
   projectGroupRemainder,
   resolveLedgerView,
   splitBillsForViews,
@@ -12,6 +13,8 @@ import {
   type DashboardBillState,
 } from "./dashboard-bills";
 import { buildPaymentPlan, type PaydayEvent, type PlanBill } from "./payment-plan";
+import { assignBillToWindow, buildPaycheckGroups, buildPaycheckWindows, colorKeysByIncomeEventId } from "./paycheck-windows";
+import { findNextIncomeGroup } from "./paycheck-snapshot";
 
 const TODAY = "2026-10-28";
 
@@ -287,7 +290,7 @@ describe("paycheck plan", () => {
     assert.equal(projectGroupRemainder(scheduled, 25000).remainderCents, 75000);
   });
 
-  it("sums a paycheck group without listing the same bill twice", () => {
+  it("sums same-day income without listing the same bill twice", () => {
     const money = paycheckGroupMoney(
       [
         {
@@ -300,8 +303,8 @@ describe("paycheck plan", () => {
         },
         {
           id: 2,
-          name: "Saturday",
-          expectedDate: "2026-11-07",
+          name: "Second deposit",
+          expectedDate: "2026-11-06",
           expectedAmount: 200,
           actualAmount: null,
           status: "expected",
@@ -332,3 +335,63 @@ describe("paycheck plan", () => {
     assert.equal(grouped.unassigned.length, 0);
   });
 });
+describe("distinct payday windows", () => {
+  // Synthetic amounts and sources: a one-time deposit two days before wages.
+  const income = [
+    { id: 1, name: "Wages A", expectedDate: "2026-11-20", expectedAmount: 1200, actualAmount: 1200, status: "received" },
+    { id: 2, name: "One-time", expectedDate: "2026-11-25", expectedAmount: 4000, actualAmount: 4000, status: "received" },
+    { id: 3, name: "Wages B", expectedDate: "2026-11-27", expectedAmount: 1500, actualAmount: 1500, status: "received" },
+    { id: 4, name: "Other", expectedDate: "2026-11-28", expectedAmount: 100, actualAmount: 100, status: "received" },
+  ];
+
+  it("creates one card per date, including adjacent dates, and reconciles all income", () => {
+    const windows = buildPaycheckWindows([...income].reverse(), "2026-11");
+    const periods = paycheckPeriodDefs(windows);
+    assert.deepEqual(periods.map((period) => period.incomeEventId), [1, 2, 3, 4]);
+    const amounts = periods.map((period) => paycheckGroupMoney(income, period.incomeEventId));
+    assert.deepEqual(amounts.map((amount) => amount.memberIds), [[1], [2], [3], [4]]);
+    assert.deepEqual(amounts.map((amount) => amount.receivedCents), [120000, 400000, 150000, 10000]);
+    assert.equal(amounts.reduce((sum, amount) => sum + (amount.receivedCents ?? 0), 0), 680000);
+    const colors = colorKeysByIncomeEventId(income, windows);
+    assert.notEqual(colors.get(2), colors.get(3));
+  });
+
+  it("moves automatic assignments at the exact payday boundary but retains manual keys", () => {
+    const windows = buildPaycheckWindows(income, "2026-11");
+    assert.deepEqual(assignBillToWindow({ dueDate: "2026-11-26" }, windows), {
+      windowKey: "income-2", incomeEventId: 2,
+    });
+    assert.deepEqual(assignBillToWindow({
+      dueDate: "2026-11-27", assignedGroupKey: "income-2", assignedIncomeEventId: 2, manualAssignment: false,
+    }, windows), { windowKey: "income-3", incomeEventId: 3 });
+    assert.deepEqual(assignBillToWindow({
+      dueDate: "2026-11-27", assignedGroupKey: "income-2", assignedIncomeEventId: 2, manualAssignment: true,
+    }, windows), { windowKey: "income-2", incomeEventId: 2 });
+  });
+
+  it("keeps same-day deposits in one window with separate member identities", () => {
+    const sameDay = [income[0]!, { ...income[1]!, expectedDate: "2026-11-20" }];
+    const groups = buildPaycheckGroups(sameDay);
+    assert.equal(groups.length, 1);
+    assert.deepEqual(groups[0]?.events.map((event) => event.id), [1, 2]);
+    const windows = buildPaycheckWindows(sameDay, "2026-11");
+    assert.equal(paycheckPeriodDefs(windows).length, 1);
+    const money = paycheckGroupMoney(sameDay, 1);
+    assert.deepEqual(money.memberIds, [1, 2]);
+    assert.equal(money.receivedCents, 520000);
+  });
+
+  it("does not hide an expected payday after a nearby received deposit", () => {
+    const events = [
+      income[1]!,
+      { ...income[2]!, status: "expected", actualAmount: null },
+    ];
+    assert.deepEqual(findNextIncomeGroup(events, new Date("2026-11-26T17:00:00Z")), {
+      names: ["Wages B"],
+      date: "2026-11-27",
+      boundaryDate: "2026-11-27",
+      expectedAmount: 1500,
+    });
+  });
+});
+

@@ -187,7 +187,7 @@ export interface PaycheckGroupMoney {
 }
 
 /**
- * Income for one paycheck group, using the same two-day grouping as paycheck windows.
+ * Income for one paycheck group, using the same calendar-date grouping as paycheck windows.
  * An actual or received amount replaces that event's scheduled amount. It is not added to it.
  */
 export function paycheckGroupMoney(
