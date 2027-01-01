@@ -18,7 +18,7 @@ import { findNextIncomeGroup } from "./paycheck-snapshot";
 
 const TODAY = "2026-10-28";
 
-function bill(overrides: Partial<PlanBill> & Pick<PlanBill, "id" | "name">): PlanBill & {
+function bill(overrides: Partial<PlanBill & { displayWindowKey: string | null }> & Pick<PlanBill, "id" | "name">): PlanBill & {
   displayWindowKey: string | null;
 } {
   return {

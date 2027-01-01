@@ -37,7 +37,7 @@ echo "The existing ledger.service was not changed."
 echo
 echo "NEXT: check the existing /srv/apps/ledger/.env.local or create"
 echo "      /etc/ledger/notify.env (optional override)."
-echo "Both must use the same production DATABASE_URL and VAPID key pair."
+echo "Both must use the same production DATABASE_URL and Resend email configuration."
 echo "The optional override must be readable by weaver and secured to 0600"
 echo "if owned by weaver, or 0640 with a group accessible to weaver."
 echo

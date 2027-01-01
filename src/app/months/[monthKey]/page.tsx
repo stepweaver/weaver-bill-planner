@@ -27,8 +27,6 @@ export default async function MonthDetailPage({
     billInstances,
     carryoverBills,
     windows,
-    paycheckSummaries,
-    attention,
     planningSnapshot,
   } = data;
 
@@ -42,8 +40,6 @@ export default async function MonthDetailPage({
         billInstances={billInstances}
         carryoverBills={carryoverBills}
         windows={windows}
-        paycheckSummaries={paycheckSummaries}
-        attention={attention}
         planningSnapshot={planningSnapshot}
         paydayEvents={paydayEvents}
         todayIso={todayIso}

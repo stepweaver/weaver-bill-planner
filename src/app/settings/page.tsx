@@ -1,20 +1,18 @@
 import { AppShell } from "@/components/layout/AppShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { NotificationControls } from "@/features/notifications/notification-controls";
-import { getNotificationSetup, listNotificationFailures } from "@/features/notifications/actions";
+import { getEmailNotificationSetup } from "@/features/notifications/actions";
 
 export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
-  const setup = await getNotificationSetup();
-  const history = await listNotificationFailures();
-  const publicKey = "publicKey" in setup ? setup.publicKey : null;
+  const setup = await getEmailNotificationSetup();
 
   return (
     <AppShell>
       <h1 className="terminal-glow text-2xl font-semibold tracking-tight">Settings</h1>
       <p className="mt-2 text-sm text-muted-foreground max-w-lg">
-        Turn on alerts here. Everything else is for reference.
+        Notification delivery and ledger preferences.
       </p>
       <div className="mt-6 max-w-lg space-y-6">
         <Card>
@@ -22,11 +20,7 @@ export default async function SettingsPage() {
             <CardTitle className="text-base">Notifications</CardTitle>
           </CardHeader>
           <CardContent>
-            <NotificationControls
-              publicKey={publicKey}
-              ready={history.ready}
-              failures={history.ready ? history.failures : []}
-            />
+            <NotificationControls configured={setup.configured} />
           </CardContent>
         </Card>
         <Card className="pointer-events-none">
