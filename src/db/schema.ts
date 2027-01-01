@@ -194,3 +194,15 @@ export const paydayAcknowledgments = pgTable(
   },
   (t) => [uniqueIndex("payday_acknowledgments_ledger_date").on(t.ledgerId, t.paydayDate)]
 );
+
+/** One durable, immutable email payload per ledger and calendar day. */
+export const emailBriefingDeliveries = pgTable("email_briefing_deliveries", {
+  id: serial("id").primaryKey(),
+  ledgerId: integer("ledger_id").notNull().references(() => ledgers.id),
+  briefingDate: date("briefing_date").notNull(),
+  payload: text("payload").notNull(),
+  status: text("status").notNull().default("pending"),
+  attemptCount: integer("attempt_count").notNull().default(0),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  sentAt: timestamp("sent_at"),
+}, t => [uniqueIndex("email_briefing_ledger_date").on(t.ledgerId,t.briefingDate)]);

@@ -26,13 +26,13 @@ const shortDate = (date: string) => date.slice(5).replace("-", "/");
 export function IncomeRow({ event, monthKey, as = "table", colorKey }: {
   event: IncomeEvent;
   monthKey: string;
-  as?: "table" | "list";
+  as?: "table" | "list" | "compact";
   colorKey?: ColorKey | null;
 }) {
   const [open, setOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const router = useRouter();
-  const scheduled = event.status !== "received";
+  const scheduled = event.status !== "received" && event.actualAmount == null;
   const amount = scheduled ? "Scheduled" : event.actualAmount == null ? "—" : money(event.actualAmount);
 
   async function handleDelete() {
@@ -70,6 +70,12 @@ export function IncomeRow({ event, monthKey, as = "table", colorKey }: {
     </div>
   );
   const border = colorKey ? paycheckRowBorderClass(colorKey) : undefined;
+  if (as === "compact") {
+    return <li className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 py-0.5 text-xs">
+      <span className="min-w-0 break-words">{event.name} · {scheduled ? "Scheduled" : "Received"} {scheduled ? event.expectedAmount == null ? "—" : money(event.expectedAmount) : amount}</span>
+      {actions}
+    </li>;
+  }
   if (as === "list") {
     return (
       <li className={cn("border-b border-border last:border-b-0", border)}>

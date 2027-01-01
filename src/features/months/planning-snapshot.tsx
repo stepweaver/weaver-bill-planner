@@ -363,7 +363,7 @@ export function PlanningSnapshot({
                 ))}
               </ul>
             ) : (
-              <p className="text-sm text-muted-foreground">Nothing to handle. You're clear.</p>
+              <p className="text-sm text-muted-foreground">Nothing to handle. You&apos;re clear.</p>
             )}
           </>
         ) : (

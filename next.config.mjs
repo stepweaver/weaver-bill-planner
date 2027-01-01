@@ -27,7 +27,7 @@ const securityHeaders = [
       // React Fast Refresh uses eval-based source maps under Webpack in local dev.
       // Never enable unsafe-eval for production responses.
       `script-src 'self' 'unsafe-inline'${isDevelopment ? " 'unsafe-eval'" : ""}`,
-      "connect-src 'self' https://fcm.googleapis.com https://updates.push.services.mozilla.com https://web.push.apple.com https://*.push.apple.com",
+      "connect-src 'self'",
       "upgrade-insecure-requests",
     ].join("; "),
   },

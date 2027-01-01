@@ -1,233 +1,74 @@
-import { and, eq, inArray, lt, lte, or, sql } from "drizzle-orm";
+import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { db } from "../db";
-import {
-  billInstances,
-  incomeEvents,
-  ledgers,
-  months,
-  notificationDeliveries,
-  pushSubscriptions,
-  paydayAcknowledgments,
-} from "../db/schema";
-import { LEDGER_TIME_ZONE, ledgerMonthKey, ledgerTodayIso } from "../lib/ledger-time";
-import {
-  MAX_DELIVERY_ATTEMPTS,
-  evaluateReminders,
-  reminderSlotForHour,
-  isExpiredPushSubscription,
-  isReminderQuietHour,
-  STALE_SENDING_MINUTES,
-  type ReminderPlan,
-} from "../lib/reminders";
-import { readVapidConfig, sendWebPush } from "../lib/web-push";
-import { addLedgerDays } from "../lib/ledger-date-math";
+import { billInstances, billTemplates, incomeEvents, ledgers, months, emailBriefingDeliveries, paydayAcknowledgments } from "../db/schema";
+import { ledgerTodayIso } from "../lib/ledger-time";
+import { buildEmailBriefing, briefingKey, isBriefingHour, readEmailConfig, sendBriefing } from "../lib/email-briefing";
+import { MAX_DELIVERY_ATTEMPTS } from "../lib/reminders";
 
-async function claimDelivery(input: {
-  ledgerId: number;
-  subscriptionId: number;
-  plan: ReminderPlan;
-}): Promise<{ id: number; attemptCount: number } | null> {
-  await db
-    .insert(notificationDeliveries)
-    .values({
-      ledgerId: input.ledgerId,
-      subscriptionId: input.subscriptionId,
-      dedupeKey: input.plan.dedupeKey,
-      kind: input.plan.kind,
-      title: input.plan.title,
-      body: input.plan.body,
-      targetPath: input.plan.targetPath,
-      status: "pending",
-      attemptCount: 0,
-    })
-    .onConflictDoNothing({
-      target: [notificationDeliveries.dedupeKey, notificationDeliveries.subscriptionId],
-    });
-
-  const [claimed] = await db
-    .update(notificationDeliveries)
-    .set({
-      status: "sending",
-      attemptCount: sql`${notificationDeliveries.attemptCount} + 1`,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(notificationDeliveries.dedupeKey, input.plan.dedupeKey),
-        eq(notificationDeliveries.subscriptionId, input.subscriptionId),
-        or(
-          inArray(notificationDeliveries.status, ["pending", "failed"]),
-          and(eq(notificationDeliveries.status, "sending"),
-              lt(notificationDeliveries.updatedAt, sql`now() - (${STALE_SENDING_MINUTES} * interval '1 minute')`))
-        ),
-        lt(notificationDeliveries.attemptCount, MAX_DELIVERY_ATTEMPTS)
-      )
-    )
-    .returning({
-      id: notificationDeliveries.id,
-      attemptCount: notificationDeliveries.attemptCount,
-    });
-
-  return claimed ?? null;
-}
-
-async function finishDelivery(
-  id: number,
-  result: { ok: true } | { ok: false; message: string }
-) {
-  if (result.ok) {
-    await db
-      .update(notificationDeliveries)
-      .set({ status: "sent", sentAt: new Date(), lastError: null, updatedAt: new Date() })
-      .where(eq(notificationDeliveries.id, id));
-    return;
+export async function runReminders(options: {dryRun: boolean}): Promise<number> {
+  const now = new Date();
+  const today = ledgerTodayIso(now);
+  const monthKey = today.slice(0,7);
+  if (!options.dryRun && !isBriefingHour(now)) {
+    console.log("Email skipped: outside Indianapolis 9 AM hour.");
+    return 0;
   }
-  await db
-    .update(notificationDeliveries)
-    .set({ status: "failed", lastError: result.message, updatedAt: new Date() })
-    .where(eq(notificationDeliveries.id, id));
-}
-
-export async function runReminders(options: { dryRun: boolean }): Promise<number> {
-  const todayIso = ledgerTodayIso();
-  const monthKey = ledgerMonthKey();
-  try {
-    const localHour = Number(new Intl.DateTimeFormat("en-US", { timeZone: LEDGER_TIME_ZONE, hour: "2-digit", hourCycle: "h23" }).format(new Date()));
-    const slot = reminderSlotForHour(localHour);
-    const quiet = isReminderQuietHour(localHour);
-    const dryRun = options.dryRun || quiet;
-    const horizonIso = addLedgerDays(todayIso, 2);
-    const ledgerRows = await db.select().from(ledgers).where(eq(ledgers.isDefault, true));
-    const reports = [];
-
-    for (const ledger of ledgerRows) {
-      const [workspace] = await db
-        .select({ monthKey: months.monthKey })
-        .from(months)
-        .where(and(eq(months.ledgerId, ledger.id), eq(months.monthKey, monthKey)))
-        .limit(1);
-      const billRows = await db
-        .select({
-          id: billInstances.id,
-          name: billInstances.name,
-          dueDate: billInstances.dueDate,
-          status: billInstances.status,
-          plannedAmount: billInstances.plannedAmount,
-          invoiceAmount: billInstances.invoiceAmount,
-          amountPaid: billInstances.amountPaid,
-          floatTargetDate: billInstances.floatTargetDate,
-          ownerMonthKey: months.monthKey,
-        })
-        .from(billInstances)
-        .innerJoin(months, eq(billInstances.monthId, months.id))
-        .where(
-          and(
-            eq(months.ledgerId, ledger.id),
-            eq(billInstances.status, "scheduled"),
-            or(lte(billInstances.dueDate, horizonIso), lte(billInstances.floatTargetDate, todayIso))
-          )
-        );
-      const incomeRows = await db
-        .select({
-          id: incomeEvents.id,
-          name: incomeEvents.name,
-          expectedDate: incomeEvents.expectedDate,
-          status: incomeEvents.status,
-        })
-        .from(incomeEvents)
-        .innerJoin(months, eq(incomeEvents.monthId, months.id))
-        .where(
-          and(
-            eq(months.ledgerId, ledger.id),
-            eq(incomeEvents.expectedDate, todayIso),
-            eq(incomeEvents.status, "expected")
-          )
-        );
-      const [ack] = await db.select({ id: paydayAcknowledgments.id }).from(paydayAcknowledgments)
-        .where(and(eq(paydayAcknowledgments.ledgerId, ledger.id), eq(paydayAcknowledgments.paydayDate, todayIso))).limit(1);
-      const subscriptions = await db
-        .select()
-        .from(pushSubscriptions)
-        .where(and(eq(pushSubscriptions.ledgerId, ledger.id), eq(pushSubscriptions.enabled, true)));
-      const plan = evaluateReminders({
-        todayIso,
-        slot,
-        paydayAcknowledged: !!ack,
-        workspaceMonthKey: workspace?.monthKey ?? null,
-        bills: billRows,
-        income: incomeRows,
-      });
-      const report: Record<string, unknown> = {
-        ledgerId: ledger.id,
-        todayIso,
-        timezone: LEDGER_TIME_ZONE,
-        dryRun,
-        quietHoursSuppressed: quiet && !options.dryRun,
-        kind: plan.kind,
-        shouldNotify: plan.shouldNotify,
-        title: plan.title,
-        body: plan.body,
-        targetPath: plan.targetPath,
-        dedupeKey: plan.dedupeKey,
-        upcomingBillIds: plan.upcomingBillIds,
-        dueBillIds: plan.dueBillIds,
-        overdueCarryoverBillIds: plan.overdueCarryoverBillIds,
-        overdueBillIds: plan.overdueBillIds,
-        resurfacedBillIds: plan.resurfacedBillIds,
-        paydayNames: plan.paydayNames,
-        subscriptions: subscriptions.length,
-        sent: 0,
-        failed: 0,
-        removedSubscriptions: 0,
-      };
-
-      if (!dryRun && plan.shouldNotify && subscriptions.length > 0) {
-        if (!readVapidConfig()) {
-          report.error = "VAPID keys are not configured.";
-          reports.push(report);
-          console.log(JSON.stringify({ timezone: LEDGER_TIME_ZONE, todayIso, reports }, null, 2));
-          console.error("VAPID keys are not configured.");
-          return 1;
-        }
-        for (const subscription of subscriptions) {
-          let outcome: "skipped" | "sent" | "failed" = "skipped";
-          for (let attempt = 0; attempt < MAX_DELIVERY_ATTEMPTS; attempt += 1) {
-            const claimed = await claimDelivery({
-              ledgerId: ledger.id,
-              subscriptionId: subscription.id,
-              plan,
-            });
-            if (!claimed) break;
-            const result = await sendWebPush(subscription, {
-              title: plan.title,
-              body: plan.body,
-              url: plan.targetPath,
-            });
-            await finishDelivery(claimed.id, result);
-            if (result.ok) {
-              outcome = "sent";
-              break;
-            }
-            outcome = "failed";
-            if (isExpiredPushSubscription(result.statusCode)) {
-              await db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, subscription.id));
-              report.removedSubscriptions = Number(report.removedSubscriptions) + 1;
-              break;
-            }
-          }
-          if (outcome === "sent") report.sent = Number(report.sent) + 1;
-          if (outcome === "failed") report.failed = Number(report.failed) + 1;
-        }
-      }
-
-      reports.push(report);
-    }
-
-    console.log(JSON.stringify({ timezone: LEDGER_TIME_ZONE, todayIso, reports }, null, 2));
-    return reports.some((report) => Number(report.failed) > 0) ? 1 : 0;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Notification job failed.";
-    console.error(message);
+  const config = readEmailConfig(process.env);
+  if (!config) {
+    console.error("Email briefing configuration is incomplete; no email sent.");
     return 1;
   }
+  try {
+    // Explicit slug and one recipient; never broadcast household data across ledgers.
+    const [ledger] = await db.select({id:ledgers.id}).from(ledgers).where(and(eq(ledgers.isDefault,true),eq(ledgers.slug,config.ledgerSlug))).limit(1);
+    if (!ledger) throw new Error("Configured default ledger not found");
+    const [workspace, bills, income, acks] = await Promise.all([
+      db.select({monthKey:months.monthKey}).from(months).where(and(eq(months.ledgerId,ledger.id),eq(months.monthKey,monthKey))).limit(1),
+      db.select({
+        id:billInstances.id,name:billInstances.name,dueDate:billInstances.dueDate,status:billInstances.status,
+        plannedAmount:billInstances.plannedAmount,invoiceAmount:billInstances.invoiceAmount,amountPaid:billInstances.amountPaid,
+        floatTargetDate:billInstances.floatTargetDate,ownerMonthKey:months.monthKey,
+        paymentUrl:sql<string | null>`coalesce(${billInstances.paymentUrl}, ${billTemplates.defaultPaymentUrl})`,
+      }).from(billInstances).innerJoin(months,eq(billInstances.monthId,months.id))
+        .leftJoin(billTemplates,and(eq(billInstances.templateId,billTemplates.id),eq(billTemplates.ledgerId,ledger.id)))
+        .where(and(eq(months.ledgerId,ledger.id),inArray(billInstances.status,["scheduled","pending"]))),
+      db.select({id:incomeEvents.id,name:incomeEvents.name,expectedDate:incomeEvents.expectedDate,status:incomeEvents.status})
+        .from(incomeEvents).innerJoin(months,eq(incomeEvents.monthId,months.id)).where(eq(months.ledgerId,ledger.id)),
+      db.select({id:paydayAcknowledgments.id}).from(paydayAcknowledgments).where(and(eq(paydayAcknowledgments.ledgerId,ledger.id),eq(paydayAcknowledgments.paydayDate,today))).limit(1),
+    ]);
+    const message = buildEmailBriefing({todayIso:today,workspaceMonthKey:workspace[0]?.monthKey ?? null,bills,income,paydayAcknowledged:acks.length>0,origin:config.origin});
+    // Never claim, write, or contact provider during a dry run; no sensitive amounts in logs.
+    if (options.dryRun) {
+      console.log(JSON.stringify({dryRun:true,today,shouldNotify:!!message,ledgerId:ledger.id}));
+      return 0;
+    }
+    const match = and(eq(emailBriefingDeliveries.ledgerId,ledger.id),eq(emailBriefingDeliveries.briefingDate,today));
+    if (message) await db.insert(emailBriefingDeliveries).values({
+      ledgerId:ledger.id,briefingDate:today,payload:JSON.stringify({from:config.from,to:[config.to],...message}),
+    }).onConflictDoNothing({target:[emailBriefingDeliveries.ledgerId,emailBriefingDeliveries.briefingDate]});
+    // Atomically claim the frozen payload. A crashed send can retry the identical
+    // body/key inside Resend's 24-hour idempotency window, only on this date.
+    const [claim] = await db.update(emailBriefingDeliveries).set({
+      status:"sending",attemptCount:sql`${emailBriefingDeliveries.attemptCount}+1`,updatedAt:new Date(),
+    }).where(and(match,lt(emailBriefingDeliveries.attemptCount,MAX_DELIVERY_ATTEMPTS),
+      or(inArray(emailBriefingDeliveries.status,["pending","failed"]),
+        and(eq(emailBriefingDeliveries.status,"sending"),lt(emailBriefingDeliveries.updatedAt,sql`now() - interval '5 minutes'`)))))
+      .returning({id:emailBriefingDeliveries.id,payload:emailBriefingDeliveries.payload,attempt:emailBriefingDeliveries.attemptCount});
+    if (!claim) { console.log("No new email briefing to deliver."); return 0; }
+    // Never redirect a retry to a different recipient or sender after config changes.
+    const payload = JSON.parse(claim.payload);
+    let sent = false;
+    try {
+      if (payload.from === config.from && payload.to?.length === 1 && payload.to[0] === config.to) {
+        sent = await sendBriefing(config.apiKey,briefingKey(ledger.id,today),claim.payload);
+      }
+    } catch { /* no private provider response or payload in logs */ }
+    await db.update(emailBriefingDeliveries).set({
+      status:sent ? "sent" : "failed",sentAt:sent ? new Date() : null,updatedAt:new Date(),
+      // Keep the frozen payload only while retrying. Successful records retain deduplication.
+      ...(sent ? {payload:""} : {}),
+    }).where(and(eq(emailBriefingDeliveries.id,claim.id),eq(emailBriefingDeliveries.attemptCount,claim.attempt)));
+    console.log(sent ? "Email briefing sent." : "Email briefing failed.");
+    return sent ? 0 : 1;
+  } catch { console.error("Email briefing job failed; check configuration and schema."); return 1; }
 }

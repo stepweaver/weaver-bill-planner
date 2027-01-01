@@ -172,18 +172,17 @@ describe("delivery and navigation", () => {
     assert.equal(safeCallbackPath("/login"), "/months");
   });
 
-  it("opens the ledger path from the service worker and keeps the icon", () => {
+  it("retires browser push without removing the PWA worker", () => {
     const source = readFileSync(new URL("../../public/sw.js", import.meta.url), "utf8");
-    assert.match(source, /notification\.data/);
-    assert.match(source, /\/icons\/icon-192\.png/);
-    assert.match(source, /openWindow/);
-    assert.equal(source.includes("$"), false);
+    assert.match(source, /unsubscribe/);
+    assert.doesNotMatch(source, /showNotification/);
+    assert.doesNotMatch(source, /addEventListener\("push"/);
   });
 
   it("schedules the VPS job at 9:00 AM Indianapolis time", () => {
     const timer = readFileSync(new URL("../../deploy/ledger-notify.timer", import.meta.url), "utf8");
     const service = readFileSync(new URL("../../deploy/ledger-notify.service", import.meta.url), "utf8");
-    assert.match(timer, /OnCalendar=\*-\*-\* 09,13,18:00:00 America\/Indiana\/Indianapolis/);
+    assert.match(timer, /OnCalendar=\*-\*-\* 09:00:00 America\/Indiana\/Indianapolis/);
     assert.match(service, /npm run notify/);
     assert.equal(service.includes("curl"), false);
   });
